@@ -74,6 +74,7 @@
                 } catch (err) {
                     status.className = "error";
                     status.textContent = String(err);
+                    showSubs(await raku.$subs());
                 }
             }
 

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <new>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -248,8 +249,20 @@ namespace
         return subs;
     }
 
-    // Evaluates every app/*.raku and discovers the subs they declare.
-    // `eval` keeps state, so the subs stay defined (and get redefined on reload).
+    // Throws the interpreter away and starts a new one, so nothing from a previous load survives.
+    // Raku++ allows one interpreter per process, but freeing it and creating another is fine.
+    void fresh_interpreter()
+    {
+        auto &session = rakupp::detail::Session::get();
+
+        rk_free(session.rk);
+        session.rk = nullptr;
+        session.c  = nullptr;
+
+        new (&session) rakupp::detail::Session{};
+    }
+
+    // Evaluates every app/*.raku in a fresh interpreter and discovers the subs they declare.
     void load_raku()
     {
         std::vector<std::filesystem::path> files;
@@ -268,14 +281,35 @@ namespace
 
         // Whatever exists before the app is loaded belongs to Raku++ itself, not to the app.
         static const auto builtin = declared_subs();
+        static auto loaded        = false;
 
-        for (const auto &file : files)
+        // A reload starts from scratch, so subs that were deleted from the files disappear.
+        if (std::exchange(loaded, true))
         {
-            rakupp::eval(read_file(file.string()));
+            fresh_interpreter();
         }
 
-        raku_subs = declared_subs();
-        std::erase_if(raku_subs, [](const auto &sub) { return builtin.contains(sub.first) || !is_public_name(sub.first); });
+        const auto discover = []
+        {
+            raku_subs = declared_subs();
+            std::erase_if(raku_subs, [](const auto &sub) { return builtin.contains(sub.first) || !is_public_name(sub.first); });
+        };
+
+        try
+        {
+            for (const auto &file : files)
+            {
+                rakupp::eval(read_file(file.string()));
+            }
+        }
+        catch (...)
+        {
+            // A broken file stops the load; keep the list honest about what did get defined.
+            discover();
+            throw;
+        }
+
+        discover();
     }
 
     // The one native function behind every `raku.<name>(...)` call in the page (see app/raku.js).

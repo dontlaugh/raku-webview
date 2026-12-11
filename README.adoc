@@ -35,7 +35,7 @@ const n = await raku.wordCount("a b c");   // or raku["word-count"](...)
 * Subs whose name starts with `_` are private and cannot be called from the page.
 * The *Reload Raku Scripts* button (or `await raku.$reload()`) re-evaluates `app/*.raku`, so new or edited subs work without a restart.
 * `await raku.$subs()` lists every callable sub with its signature; the page shows that list under the button.
-* A sub deleted from a file stays defined until the app restarts.
+* A reload starts a fresh interpreter: deleted subs disappear and top-level variables are reset.
 
 == How it fits together
 
