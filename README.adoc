@@ -1,6 +1,8 @@
 = Raku Webview
 
-It's a webview powered by Raku++ and saucer.
+It's a webview powered by https://github.com/ash/rakupp[Raku++] and https://github.com/saucer/saucer[saucer].
+
+image::docs/raku-webview.png[The Raku Webview window: a greeting returned from Raku and the list of discovered subs,480]
 
 == Build & run
 
@@ -10,7 +12,7 @@ cmake --build build
 ./build/raku-webview
 ----
 
-The first configure downloads saucer (v8.0.5) and the prebuilt Raku++ release (headers + `librakupp`), so it takes a few minutes.
+The first configure downloads saucer (v8.0.5) and the prebuilt Raku++ release (headers + `librakupp`), so it can take a few minutes.
 Needs a C++23 compiler and, on Linux, the GTK4 / libadwaita / WebKitGTK 6 development packages.
 
 * `-DFETCHCONTENT_SOURCE_DIR_SAUCER=/path/to/saucer` uses a local saucer checkout.
@@ -18,7 +20,7 @@ Needs a C++23 compiler and, on Linux, the GTK4 / libadwaita / WebKitGTK 6 develo
 
 == Adding a Raku function
 
-Write a sub in any `app/*.raku` file. That is the whole job:
+Write a sub in any `app/*.raku` file and it will be discovered when the program starts:
 
 [source,raku]
 ----
@@ -30,17 +32,13 @@ sub word-count($text) { $text.words.elems }
 const n = await raku.wordCount("a b c");   // or raku["word-count"](...)
 ----
 
-* Arguments and results are JSON values: objects <-> hashes, arrays <-> lists, `null` <-> `Nil`.
+* Arguments and results are JSON values
 * If the sub dies (or is called with the wrong arguments), the promise rejects with Raku's message.
 * Subs whose name starts with `_` are private and cannot be called from the page.
-* The *Reload Raku Scripts* button (or `await raku.$reload()`) re-evaluates `app/*.raku`, so new or edited subs work without a restart.
-* `await raku.$subs()` lists every callable sub with its signature; the page shows that list under the button.
-* A reload starts a fresh interpreter: deleted subs disappear and top-level variables are reset.
 
 == How it fits together
 
-. `app/raku.js` -- injected before page scripts; `raku` is a `Proxy` that turns `raku.<name>(...args)` into `saucer.exposed.raku_call(name, JSON.stringify(args))`.
-. `src/main.cpp` -- `raku_call` is the single native function: JSON -> `rakupp::Tree`, `rakupp::call(name, args)`, `Tree` -> JSON.
-. `app/*.raku` -- evaluated at startup (and on `$reload`); every sub is callable by name.
+* `app/raku.js` -- injected before page scripts; `raku` is a `Proxy` that turns `raku.<name>(...args)` into `saucer.exposed.raku_call(name, JSON.stringify(args))`.
+* `src/main.cpp` -- `raku_call` is the single native function: JSON -> `rakupp::Tree`, `rakupp::call(name, args)`, `Tree` -> JSON.
+* `app/*.raku` -- evaluated at startup (and on `$reload`); every sub is callable by name.
 
-`app/` is read from the source directory at runtime, so HTML, JS and Raku edits never need a rebuild.
