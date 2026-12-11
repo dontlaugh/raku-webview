@@ -16,11 +16,29 @@ Needs a C++23 compiler and, on Linux, the GTK4 / libadwaita / WebKitGTK 6 develo
 * `-DFETCHCONTENT_SOURCE_DIR_SAUCER=/path/to/saucer` uses a local saucer checkout.
 * `-DRAKUPP_ROOT=/path/to/prefix` uses an existing Raku++ install instead of downloading one.
 
+== Adding a Raku function
+
+Write a sub in any `app/*.raku` file. That is the whole job:
+
+[source,raku]
+----
+sub word-count($text) { $text.words.elems }
+----
+
+[source,js]
+----
+const n = await raku.wordCount("a b c");   // or raku["word-count"](...)
+----
+
+* Arguments and results are JSON values: objects <-> hashes, arrays <-> lists, `null` <-> `Nil`.
+* If the sub dies (or is called with the wrong arguments), the promise rejects with Raku's message.
+* Subs whose name starts with `_` are private and cannot be called from the page.
+* `await raku.$reload()` re-evaluates `app/*.raku`, so new or edited subs work without a restart.
+
 == How it fits together
 
-. `app/index.html` -- the button calls `saucer.exposed.greet(name)`.
-. `src/main.cpp` -- `webview->expose("greet", ...)` binds that to a native function, which runs `rakupp::call("greet", {name})`.
-. `app/app.raku` -- `sub greet` returns a hash.
-. The hash comes back as a `rakupp::Tree`, is written out as JSON, and resolves the JS promise.
+. `app/raku.js` -- injected before page scripts; `raku` is a `Proxy` that turns `raku.<name>(...args)` into `saucer.exposed.raku_call(name, JSON.stringify(args))`.
+. `src/main.cpp` -- `raku_call` is the single native function: JSON -> `rakupp::Tree`, `rakupp::call(name, args)`, `Tree` -> JSON.
+. `app/*.raku` -- evaluated at startup (and on `$reload`); every sub is callable by name.
 
-`app/` is read at startup from the source directory, so HTML and Raku edits only need a restart, not a rebuild.
+`app/` is read from the source directory at runtime, so HTML, JS and Raku edits never need a rebuild.

@@ -25,8 +25,8 @@
                 const name = document.getElementById("name").value;
 
                 try {
-                    // JS -> native (saucer) -> Raku, and all the way back.
-                    const data = JSON.parse(await saucer.exposed.greet(name));
+                    // Calls `sub greet` in app/app.raku (see app/raku.js for the shim).
+                    const data = await raku.greet(name);
                     out.className = "";
                     out.textContent = JSON.stringify(data, null, 2);
                 } catch (err) {

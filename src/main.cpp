@@ -2,13 +2,20 @@
 
 #include <rakupp/raku.hpp>
 
+#include <glaze/glaze.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <expected>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -93,6 +100,13 @@ namespace
 
             void operator()(double value) const
             {
+                // JSON has no NaN/Inf; do what JSON.stringify does.
+                if (!std::isfinite(value))
+                {
+                    out += "null";
+                    return;
+                }
+
                 std::ostringstream stream;
                 stream.precision(17);
                 stream << value;
@@ -144,8 +158,124 @@ namespace
         std::visit(visitor{out}, tree.v);
     }
 
+    // The other direction: JSON arguments from the page become Raku values.
+    rakupp::Tree json_to_tree(const glz::generic &json)
+    {
+        if (json.is_boolean())
+        {
+            return json.get<bool>();
+        }
+
+        if (json.is_number())
+        {
+            const auto number = json.get<double>();
+
+            // JS only has doubles, hand whole numbers to Raku as Int.
+            if (std::nearbyint(number) == number && std::abs(number) < 9e15)
+            {
+                return static_cast<long long>(number);
+            }
+
+            return number;
+        }
+
+        if (json.is_string())
+        {
+            return json.get<std::string>();
+        }
+
+        if (json.is_array())
+        {
+            std::vector<rakupp::Tree> list;
+
+            for (const auto &item : json.get_array())
+            {
+                list.emplace_back(json_to_tree(item));
+            }
+
+            return list;
+        }
+
+        if (json.is_object())
+        {
+            std::map<std::string, rakupp::Tree> map;
+
+            for (const auto &[key, value] : json.get_object())
+            {
+                map.emplace(key, json_to_tree(value));
+            }
+
+            return map;
+        }
+
+        return nullptr;
+    }
+
+    // Subs are callable from the page unless their name starts with an underscore.
+    bool is_public_name(std::string_view name)
+    {
+        const auto valid = [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; };
+        return !name.empty() && std::isalpha(static_cast<unsigned char>(name.front())) && std::ranges::all_of(name, valid);
+    }
+
     // Raku++ has one interpreter per process and only one thread may talk to it at a time.
     std::mutex raku_mutex;
+
+    // Evaluates every app/*.raku. `eval` keeps state, so the subs stay defined (and get redefined on reload).
+    void load_raku()
+    {
+        std::vector<std::filesystem::path> files;
+
+        for (const auto &entry : std::filesystem::directory_iterator{APP_DIR})
+        {
+            if (entry.path().extension() == ".raku")
+            {
+                files.emplace_back(entry.path());
+            }
+        }
+
+        std::ranges::sort(files);
+
+        const std::lock_guard lock{raku_mutex};
+
+        for (const auto &file : files)
+        {
+            rakupp::eval(read_file(file.string()));
+        }
+    }
+
+    // The one native function behind every `raku.<name>(...)` call in the page (see app/raku.js).
+    std::expected<std::string, std::string> raku_call(const std::string &name, const std::string &args_json)
+    {
+        try
+        {
+            glz::generic args;
+
+            if (glz::read_json(args, args_json) || !args.is_array())
+            {
+                return std::unexpected{"arguments must be a JSON array"};
+            }
+
+            const std::lock_guard lock{raku_mutex};
+
+            if (!is_public_name(name) || !rakupp::can(name))
+            {
+                return std::unexpected{"no such Raku function: " + name};
+            }
+
+            const auto result = rakupp::call(name, json_to_tree(args).list());
+
+            std::string json;
+            write_json(json, result);
+
+            return json;
+        }
+        catch (const std::exception &error)
+        {
+            // Rejects the JS promise, e.g. when the Raku code dies.
+            return std::unexpected{error.what()};
+        }
+    }
 } // namespace
 
 coco::stray start(saucer::application *app)
@@ -153,22 +283,18 @@ coco::stray start(saucer::application *app)
     auto window  = saucer::window::create(app).value();
     auto webview = saucer::smartview::create({.window = window});
 
-    webview->expose("greet",
-                    [](const std::string &name) -> std::expected<std::string, std::string>
+    webview->expose("raku_call", raku_call);
+
+    webview->expose("raku_reload",
+                    []() -> std::expected<void, std::string>
                     {
                         try
                         {
-                            const std::lock_guard lock{raku_mutex};
-                            const auto result = rakupp::call("greet", {name});
-
-                            std::string json;
-                            write_json(json, result);
-
-                            return json;
+                            load_raku();
+                            return {};
                         }
                         catch (const std::exception &error)
                         {
-                            // Rejects the JS promise, e.g. when the Raku code dies.
                             return std::unexpected{error.what()};
                         }
                     });
@@ -177,6 +303,9 @@ coco::stray start(saucer::application *app)
 
     window->set_title("Raku Webview");
     window->set_size({.w = 640, .h = 480});
+
+    // Defines `window.raku` before any page script runs.
+    webview->inject({.code = read_file(APP_DIR "/raku.js"), .run_at = saucer::script::time::creation});
 
     webview->set_dev_tools(true);
     webview->set_html(read_file(APP_DIR "/index.html"));
@@ -190,8 +319,8 @@ int main()
 {
     try
     {
-        // The first call creates the interpreter; `eval` keeps state, so `greet` stays defined.
-        rakupp::eval(read_file(APP_DIR "/app.raku"));
+        // The first call creates the interpreter.
+        load_raku();
     }
     catch (const std::exception &error)
     {
