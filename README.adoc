@@ -33,7 +33,9 @@ const n = await raku.wordCount("a b c");   // or raku["word-count"](...)
 * Arguments and results are JSON values: objects <-> hashes, arrays <-> lists, `null` <-> `Nil`.
 * If the sub dies (or is called with the wrong arguments), the promise rejects with Raku's message.
 * Subs whose name starts with `_` are private and cannot be called from the page.
-* `await raku.$reload()` re-evaluates `app/*.raku`, so new or edited subs work without a restart.
+* The *Reload Raku Scripts* button (or `await raku.$reload()`) re-evaluates `app/*.raku`, so new or edited subs work without a restart.
+* `await raku.$subs()` lists every callable sub with its signature; the page shows that list under the button.
+* A sub deleted from a file stays defined until the app restarts.
 
 == How it fits together
 

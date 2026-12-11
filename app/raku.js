@@ -3,7 +3,8 @@
 //   await raku.greet("Camelia")     -> sub greet($name)
 //   await raku.wordCount(text)      -> sub word-count($text)   (camelCase maps to kebab-case)
 //   await raku["word-count"](text)  -> same thing
-//   await raku.$reload()            -> re-evaluates app/*.raku without restarting
+//   await raku.$reload()            -> re-evaluates app/*.raku without restarting, resolves to $subs()
+//   await raku.$subs()              -> { greet: "($name)", ... } for every callable sub
 //
 // Arguments and results are plain JSON values: objects <-> hashes, arrays <-> lists.
 window.raku = new Proxy(
@@ -14,8 +15,16 @@ window.raku = new Proxy(
                 return undefined;
             }
 
+            // Resolves to { name: signature } for every callable sub.
+            if (name === "$subs") {
+                return async () => JSON.parse(await saucer.exposed.raku_subs());
+            }
+
             if (name === "$reload") {
-                return () => saucer.exposed.raku_reload();
+                return async () => {
+                    await saucer.exposed.raku_reload();
+                    return raku.$subs();
+                };
             }
 
             const sub = name.replace(/[A-Z]/g, c => "-" + c.toLowerCase());

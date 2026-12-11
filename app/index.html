@@ -7,6 +7,10 @@
             input, button { font: inherit; padding: .4rem .7rem; }
             pre { background: #f2f2f2; padding: 1rem; border-radius: 6px; min-height: 9rem; }
             .error { color: #b00020; }
+            h2 { font-size: 1.1rem; margin-top: 2rem; }
+            .hint { color: #666; margin-left: .5rem; }
+            #subs { font-family: monospace; padding-left: 1.2rem; }
+            #reload-status { margin-left: 0; }
         </style>
     </head>
     <body>
@@ -16,6 +20,15 @@
             <button id="greet">Ask Raku</button>
         </p>
         <pre id="out">Click the button…</pre>
+
+        <h2>Raku subs</h2>
+        <p>
+            <button id="reload">Reload Raku Scripts</button>
+            <span class="hint">finds the Raku subs in the <code>app/</code> folder</span>
+        </p>
+        <ul id="subs"></ul>
+        <p id="reload-status" class="hint"></p>
+
         <small id="version"></small>
 
         <script>
@@ -37,6 +50,35 @@
 
             document.getElementById("greet").addEventListener("click", greet);
             document.getElementById("name").addEventListener("keydown", e => e.key === "Enter" && greet());
+
+            const status = document.getElementById("reload-status");
+
+            function showSubs(subs) {
+                const list = document.getElementById("subs");
+                list.replaceChildren();
+
+                for (const [name, signature] of Object.entries(subs)) {
+                    const item = document.createElement("li");
+                    item.textContent = `raku["${name}"]${signature}`;
+                    list.append(item);
+                }
+
+                return Object.keys(subs).length;
+            }
+
+            async function reload() {
+                try {
+                    const count = showSubs(await raku.$reload());
+                    status.className = "hint";
+                    status.textContent = `Reloaded at ${new Date().toLocaleTimeString()}: ${count} subs found.`;
+                } catch (err) {
+                    status.className = "error";
+                    status.textContent = String(err);
+                }
+            }
+
+            document.getElementById("reload").addEventListener("click", reload);
+            raku.$subs().then(showSubs);
 
             saucer.exposed.raku_version().then(v => {
                 document.getElementById("version").textContent = `Raku++ ${v}`;

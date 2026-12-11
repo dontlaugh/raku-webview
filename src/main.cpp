@@ -221,7 +221,35 @@ namespace
     // Raku++ has one interpreter per process and only one thread may talk to it at a time.
     std::mutex raku_mutex;
 
-    // Evaluates every app/*.raku. `eval` keeps state, so the subs stay defined (and get redefined on reload).
+    // name -> signature of every sub the page may call. Guarded by `raku_mutex`.
+    std::map<std::string, std::string> raku_subs;
+
+    // Asks the interpreter which subs exist in the mainline scope, e.g. {"add": "($a, $b)"}.
+    std::map<std::string, std::string> declared_subs()
+    {
+        static constexpr auto query =
+            "MY::.pairs.grep({ .key.starts-with('&') }).map({ .key.substr(1) => .value.signature.gist }).Hash";
+
+        std::map<std::string, std::string> subs;
+
+        // Keep the result alive while iterating, and an empty hash may not come back as one.
+        const auto result = rakupp::eval(query);
+
+        if (!result.is_map())
+        {
+            return subs;
+        }
+
+        for (const auto &[name, signature] : result.map())
+        {
+            subs.emplace(name, signature.str());
+        }
+
+        return subs;
+    }
+
+    // Evaluates every app/*.raku and discovers the subs they declare.
+    // `eval` keeps state, so the subs stay defined (and get redefined on reload).
     void load_raku()
     {
         std::vector<std::filesystem::path> files;
@@ -238,10 +266,16 @@ namespace
 
         const std::lock_guard lock{raku_mutex};
 
+        // Whatever exists before the app is loaded belongs to Raku++ itself, not to the app.
+        static const auto builtin = declared_subs();
+
         for (const auto &file : files)
         {
             rakupp::eval(read_file(file.string()));
         }
+
+        raku_subs = declared_subs();
+        std::erase_if(raku_subs, [](const auto &sub) { return builtin.contains(sub.first) || !is_public_name(sub.first); });
     }
 
     // The one native function behind every `raku.<name>(...)` call in the page (see app/raku.js).
@@ -258,7 +292,7 @@ namespace
 
             const std::lock_guard lock{raku_mutex};
 
-            if (!is_public_name(name) || !rakupp::can(name))
+            if (!raku_subs.contains(name))
             {
                 return std::unexpected{"no such Raku function: " + name};
             }
@@ -285,6 +319,19 @@ coco::stray start(saucer::application *app)
 
     webview->expose("raku_call", raku_call);
 
+    webview->expose("raku_subs",
+                    []
+                    {
+                        const std::lock_guard lock{raku_mutex};
+
+                        std::map<std::string, rakupp::Tree> subs{raku_subs.begin(), raku_subs.end()};
+
+                        std::string json;
+                        write_json(json, rakupp::Tree{std::move(subs)});
+
+                        return json;
+                    });
+
     webview->expose("raku_reload",
                     []() -> std::expected<void, std::string>
                     {
@@ -302,7 +349,7 @@ coco::stray start(saucer::application *app)
     webview->expose("raku_version", [] { return rakupp::version(); });
 
     window->set_title("Raku Webview");
-    window->set_size({.w = 640, .h = 480});
+    window->set_size({.w = 640, .h = 720});
 
     // Defines `window.raku` before any page script runs.
     webview->inject({.code = read_file(APP_DIR "/raku.js"), .run_at = saucer::script::time::creation});
